@@ -1,0 +1,9 @@
+# Примеры запуска скрипта заметок
+
+python src/notes.py add "Купить молоко"
+python src/notes.py add "Сделать ДЗ по Git"
+python src/notes.py list
+
+# Ожидаемый вывод list:
+# 1. Купить молоко
+# 2. Сделать ДЗ по Git
