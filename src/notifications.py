@@ -51,13 +51,19 @@ class NotificationManager:
     def _check_reminders(self) -> None:
         if not self._running:
             return
-        overdue_count = self.database.mark_overdue()
-        for reminder in self.database.get_due_reminders():
-            self._show_notification(reminder["title"], reminder["description"])
-            self.database.mark_notified(reminder["id"])
-        if overdue_count and self.on_reminders_changed is not None:
-            self.on_reminders_changed()
-        self._after_id = self.root.after(CHECK_INTERVAL_MS, self._check_reminders)
+        try:
+            changed = bool(self.database.mark_overdue())
+            for reminder in self.database.get_due_reminders():
+                self._show_notification(reminder["title"], reminder["description"])
+                self.database.complete_and_schedule_next(reminder["id"])
+                changed = True
+            if changed and self.on_reminders_changed is not None:
+                self.on_reminders_changed()
+        finally:
+            if self._running:
+                self._after_id = self.root.after(
+                    CHECK_INTERVAL_MS, self._check_reminders
+                )
 
     def _show_notification(self, title: str, message: str) -> None:
         if self._toast_notifier is not None:

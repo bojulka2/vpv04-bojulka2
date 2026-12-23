@@ -1,8 +1,9 @@
 import tkinter as tk
 from datetime import datetime, timedelta
 from tkinter import messagebox, ttk
+from typing import Literal
 
-from .database import DEFAULT_DB_PATH, ReminderDatabase, STATUSES
+from .database import NO_REPEAT, RECURRENCES, ReminderDatabase, STATUSES
 from .notifications import NotificationManager
 
 DATE_FORMAT = "%d.%m.%Y %H:%M"
@@ -78,15 +79,24 @@ class ReminderApp:
         )
         list_frame.pack(fill="both", expand=True, padx=12, pady=(0, 8))
 
-        columns = ("id", "title", "description", "due_at", "status", "created_at")
+        columns = (
+            "id",
+            "title",
+            "description",
+            "due_at",
+            "repeat_rule",
+            "status",
+            "created_at",
+        )
         self.reminder_list = ttk.Treeview(
             list_frame, columns=columns, show="headings", selectmode="browse"
         )
-        headings = {
+        headings: dict[str, tuple[str, int, Literal["w", "center"]]] = {
             "id": ("ID", 55, "center"),
             "title": ("Заголовок", 190, "w"),
             "description": ("Описание", 300, "w"),
             "due_at": ("Дата/Время", 155, "center"),
+            "repeat_rule": ("Повтор", 115, "center"),
             "status": ("Статус", 125, "center"),
             "created_at": ("Создано", 155, "center"),
         }
@@ -103,7 +113,6 @@ class ReminderApp:
         self.reminder_list.tag_configure("Готово", background="#c6efce")
         self.reminder_list.tag_configure("Просрочено", background="#f4c7c3")
         self.reminder_list.tag_configure("Отменено", background="#e5e5e5")
-        self.reminder_list.tag_configure("Ожидает", background="#ffffff")
         self.reminder_list.bind("<Double-1>", self.on_double_click)
 
         self.status_bar = ttk.Label(
@@ -157,8 +166,18 @@ class ReminderApp:
         )
         due_entry.grid(row=2, column=1, sticky="w", pady=4)
 
+        ttk.Label(frame, text="Повтор:").grid(row=3, column=0, sticky="w")
+        repeat_entry = ttk.Combobox(
+            frame,
+            values=RECURRENCES,
+            state="readonly",
+            width=20,
+        )
+        repeat_entry.set(NO_REPEAT)
+        repeat_entry.grid(row=3, column=1, sticky="w", pady=4)
+
         quick_times = ttk.Frame(frame)
-        quick_times.grid(row=3, column=1, sticky="w")
+        quick_times.grid(row=4, column=1, sticky="w")
         for minutes in (1, 5, 15):
             ttk.Button(
                 quick_times,
@@ -181,13 +200,16 @@ class ReminderApp:
                 )
                 return
             self.database.add_reminder(
-                title, description_entry.get("1.0", "end").strip(), due_at
+                title,
+                description_entry.get("1.0", "end").strip(),
+                due_at,
+                repeat_entry.get(),
             )
             dialog.destroy()
             self.refresh_reminders()
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=4, column=1, sticky="e", pady=(8, 0))
+        buttons.grid(row=5, column=1, sticky="e", pady=(8, 0))
         ttk.Button(buttons, text="Сохранить", command=save).pack(side="left", padx=4)
         ttk.Button(buttons, text="Отмена", command=dialog.destroy).pack(side="left")
         title_entry.focus_set()
@@ -215,10 +237,15 @@ class ReminderApp:
                     reminder["title"],
                     description,
                     due_at,
+                    reminder["repeat_rule"],
                     reminder["status"],
                     created_at,
                 ),
-                tags=(reminder["status"],),
+                tags=(
+                    (reminder["status"],)
+                    if reminder["status"] != "Ожидает"
+                    else ()
+                ),
             )
         self.update_status_bar()
 
@@ -227,7 +254,18 @@ class ReminderApp:
         return int(selection[0]) if selection else None
 
     def mark_as_done(self) -> None:
-        self._update_selected_status("Готово")
+        reminder_id = self._selected_reminder_id()
+        if reminder_id is None:
+            messagebox.showinfo("Напоминания", "Сначала выберите напоминание.")
+            return
+        reminder = self.database.get_reminder_by_id(reminder_id)
+        if reminder is None:
+            return
+        if reminder["status"] in ("Ожидает", "Просрочено"):
+            self.database.complete_and_schedule_next(reminder_id)
+        else:
+            self.database.update_status(reminder_id, "Готово")
+        self.refresh_reminders()
 
     def mark_as_cancelled(self) -> None:
         self._update_selected_status("Отменено")
@@ -249,10 +287,12 @@ class ReminderApp:
             self.database.delete_reminder(reminder_id)
             self.refresh_reminders()
 
-    def on_double_click(self, _event: tk.Event) -> None:
-        reminder_id = self._selected_reminder_id()
-        if reminder_id is None:
+    def on_double_click(self, event: tk.Event) -> None:
+        item_id = self.reminder_list.identify_row(event.y)
+        if not item_id:
             return
+        self.reminder_list.selection_set(item_id)
+        reminder_id = int(item_id)
         reminder = self.database.get_reminder_by_id(reminder_id)
         if reminder is None:
             return
@@ -264,6 +304,7 @@ class ReminderApp:
             reminder["title"],
             f"{reminder['description'] or 'Без описания'}\n\n"
             f"Дата/время: {due_at}\nСоздано: {created_at}\n"
+            f"Повтор: {reminder['repeat_rule']}\n"
             f"Статус: {reminder['status']}",
             parent=self.root,
         )
